@@ -48,6 +48,9 @@ def apply_edits(html: str, reply: str):
     for search, replace in edits:
         s = search.strip("\r\n")
         r = replace.strip("\r\n")
+        if any(tok in r for tok in ("<EDIT>", "</EDIT>", "<SEARCH>", "</SEARCH>")):
+            print(f"  [warn] Skipping malformed REPLACE block containing XML edit tags")
+            continue
         if s in html:
             html = html.replace(s, r, 1)
             applied += 1

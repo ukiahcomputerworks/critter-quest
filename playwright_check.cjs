@@ -85,31 +85,64 @@ function startServer() {
     await page.screenshot({ path: shot2 });
     report.screenshots.push(shot2);
 
-    // Walk straight north into the tall grass patch, then step back and forth in grass until battle starts
+    // Test touch D-pad button (Up)
+    const startPos = await page.evaluate(() => ({ px, py }));
+    await page.tap('button[data-k="ArrowUp"]');
+    await page.waitForTimeout(250);
+    const afterTapPos = await page.evaluate(() => ({ px, py }));
+    report.iphone.dpadTapMoved = (afterTapPos.py < startPos.py);
+
+    // Walk north into tall grass until battle starts
     const walkSequence = [
-      'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp',
+      'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp',
       'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft',
       'ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown',
       'ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft',
       'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowLeft',
     ];
     for (const k of walkSequence) {
+      const inBattle = await page.evaluate(() => state === STATES.BATTLE);
+      if (inBattle) break;
       await page.keyboard.down(k);
       await page.waitForTimeout(160);
       await page.keyboard.up(k);
       await page.waitForTimeout(60);
     }
 
+    const battleCheck = await page.evaluate(() => ({
+      inBattle: state === STATES.BATTLE,
+      enemyName: battle ? battle.enemy.name : null,
+      enemyHpBefore: battle ? battle.enemy.hp : null,
+    }));
+    report.iphone.battleCheck = battleCheck;
+
     const shot3 = path.join(SHOT_DIR, '03_mid_iphone.png');
     await page.screenshot({ path: shot3 });
     report.screenshots.push(shot3);
 
-    // Also try tapping top-left battle button area (Attack / Move 1) if battle started, then Catch!
-    await page.mouse.click(100, 560);
-    await page.waitForTimeout(900);
-    const shot4 = path.join(SHOT_DIR, '04_battle_action_iphone.png');
-    await page.screenshot({ path: shot4 });
-    report.screenshots.push(shot4);
+    if (battleCheck.inBattle) {
+      // Wait for initial encounter message to clear so buttons appear
+      await page.waitForTimeout(1600);
+      // Click Special Attack button (top-right battle button)
+      const spBtn = await page.evaluate(() => {
+        if (!battle || !battle.btns || !battle.btns[1]) return null;
+        return { x: battle.btns[1].x + 40, y: battle.btns[1].y + 16 };
+      });
+      if (spBtn) {
+        await page.mouse.click(spBtn.x, spBtn.y);
+        await page.waitForTimeout(1500);
+      }
+      const afterSp = await page.evaluate(() => ({
+        enemyHpAfter: battle ? battle.enemy.hp : null,
+        isNaN: battle ? Number.isNaN(battle.enemy.hp) : false,
+        battleMsg,
+      }));
+      report.iphone.afterSpecialAttack = afterSp;
+
+      const shot4 = path.join(SHOT_DIR, '04_battle_action_iphone.png');
+      await page.screenshot({ path: shot4 });
+      report.screenshots.push(shot4);
+    }
 
     // Desktop check
     const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });

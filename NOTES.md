@@ -21,57 +21,44 @@ Build **Critter Quest**, a bright, colorful, super fun Pokémon-style monster-ca
 
 ## Round Log
 - **Round 0 (Init):** Scaffolded spec. Ready for Round 1 initial playable build.
-- **Round 1:** Built complete initial playable game:
-  - Starter selection screen with 3 animated custom-drawn Canvas critters (Sparky ⚡, Sproutle 🌿, Bubblix 💧)
-  - 12×10 tile overworld with trees, water, tall grass (35% encounter rate), heal pad (💖), professor NPC (🧑‍🔬)
-  - Turn-based battle: Attack, Special Move, Catch (animated ball wobble), Berry heal, Run
-  - Touch D-Pad + A/B buttons for mobile, keyboard Arrow/WASD + Space/Esc for desktop
-  - Web Audio API SFX (step, hit, encounter, catch, heal) with mute toggle
-  - HP bars with color transitions, XP/leveling system, party management
-  - localStorage auto-save every 60 frames
-  - Golden Crown goal: catch 3 critters to earn 👑
-  - 100dvh layout, no scrolling, touch-action:none
-- **Round 2:** Fixed critical JS crash and battle button hit-testing:
-  - Fixed `ReferenceError: starterScreen is not defined` — removed undefined variable reference that crashed the game on load (canvas was blank)
-  - Fixed battle button click detection — was using `b.w`/`b.h` (undefined) instead of `bw`/`bh` variables, making all battle buttons unclickable
-  - Game now loads cleanly with 0 errors, starter selection renders immediately
+- **Round 1:** Built complete initial playable game.
+- **Round 2:** Fixed critical JS crash and battle button hit-testing.
 - **Round 3:** (no changes logged)
-- **Round 4:** Visual and UI fixes:
-  - Moved mute button from top-left to top-right (right:80px) to avoid overlapping the star counter HUD
-  - Shifted star counter text from x=8 to x=52 for extra safety margin
-  - Fixed camera clamp bug: overworld camera now clamps so it never scrolls past map edges (no dark navy bar at top/bottom/left/right)
-  - Added visible "🏃 Run (B)" button on battle screen as 5th button (was only accessible via B key before)
-  - Repositioned battle buttons to accommodate 5-button layout with proper spacing
-- **Round 5:** Battle screen visual polish:
-  - Moved enemy HP box down to y=46 so the 🔊 mute button no longer overlaps it
-  - Moved all 5 battle action buttons up (by1=H-175, by2=H-138, by3=H-101) so they are fully visible above the D-pad bar
-  - Increased battle button height from 28px to 32px for easier tapping
-  - Added always-visible rounded battle status banner above buttons showing current message or "What will you do?"
-  - Enlarged battle critters (player 1.5x, enemy 1.3x) with soft oval ground shadows for a more alive feel
-  - Updated click hit-test `bh` to match new 32px button height
+- **Round 4:** Visual and UI fixes (mute button repositioned, camera clamp, Run button added).
+- **Round 5:** Battle screen visual polish.
+- **Round 6:** Fixed 5 critical gameplay bugs (NaN attack, player position, iOS audio, party screen, professor/win).
+- **Round 7:** World and critter polish:
+  - **Cozy town paths**: Added tile type 6 (warm sandy dirt path) connecting player start, Heal Pad, Professor, and tall grass areas. Paths are walkable and have cute pebble details.
+  - **2 new wild critters**: Puffowl 🦉 (purple, wing-flap attack) and Gemkit 💎 (cyan, gem-beam attack) added to WILD pool.
+  - **Distinct critter features**: All critters now have pink cheek blushes. Type-specific tails/wings: Flarepup (orange tail), Droppie (blue splash tail), Puffowl (purple wings), Gemkit (diamond crystal on head).
+  - **Heal Pad & Professor glow**: Pulsing golden glow animation on tiles 4 and 5 so kids notice them immediately.
+  - **Catch XP reward**: Catching a wild critter now gives +10 XP to the active party member (with level-up check).
 
 ## Current Features
 - ✅ Starter selection (3 critters with animated canvas drawings)
-- ✅ Overworld with collision, tall grass encounters, heal pad, professor
+- ✅ Overworld with collision, tall grass encounters, heal pad, professor, dirt paths
 - ✅ Turn-based battles with 5 action buttons (Attack, Special, Catch!, Berry, Run)
 - ✅ Critter ball catch animation with wobble
-- ✅ HP bars, XP, leveling
-- ✅ Party screen (tap to view caught critters)
+- ✅ HP bars, XP, leveling (XP from both battle wins and catches)
+- ✅ Party screen with swap active critter + New Game reset button
 - ✅ D-Pad + A/B touch controls + keyboard support
-- ✅ Web Audio SFX with mute toggle (positioned top-right, no overlap)
+- ✅ Web Audio SFX with mute toggle (iOS Safari compatible)
 - ✅ localStorage save/load
-- ✅ Golden Crown achievement
-- ✅ Camera clamped to map boundaries
+- ✅ Golden Crown achievement + WIN screen
+- ✅ Camera follows player correctly at all map positions
 - ✅ Battle status banner always visible above buttons
 - ✅ Ground shadows under battle critters
+- ✅ Faint recovery: teleport to heal pad with full HP
+- ✅ 5 distinct wild critter types with unique visual features
+- ✅ Pulsing glow on Heal Pad and Professor tiles
+- ✅ Dirt path network connecting key locations
 
 ## Known Issues / TODO for Next Rounds
-- Critter drawings could be more detailed/expressive (add tails, more distinct features per type)
+- Add Trainer House (tile 7) and wooden fence (tile 8) sprites — collision works, sprites not yet drawn
 - Ball wobble animation could use more dramatic 1-2-3 shake phases
-- Add reset button in party screen
-- Add more wild critter variety
 - Add sound for ball throw vs catch success/fail distinction
-- Improve professor interaction (dialogue box)
 - Add background music loop option
 - Consider adding evolution mechanic at higher levels
-- Add visual feedback when player walks on heal pad (sparkle animation)
+- Add sparkle/particle effects on crown achievement
+- Add more overworld decoration (flowers, signs, benches)
+- Consider adding a second area or route beyond the town
