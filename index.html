@@ -1,0 +1,447 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Critter Quest</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100dvh;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;background:#1a1a2e;font-family:sans-serif}
+#wrap{display:flex;flex-direction:column;width:100%;height:100dvh;max-width:420px;margin:0 auto}
+canvas{width:100%;flex:1;display:block;image-rendering:pixelated}
+#ui{height:140px;display:flex;align-items:center;justify-content:space-between;padding:4px 8px;background:#16213e}
+#dpad{display:grid;grid-template-columns:44px 44px 44px;grid-template-rows:44px 44px 44px;gap:2px}
+.dp{width:44px;height:44px;border:none;border-radius:10px;font-size:22px;background:#0f3460;color:#fff;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+.dp:active{background:#e94560}
+.dp.empty{visibility:hidden}
+#btns{display:flex;gap:10px}
+.ab{width:56px;height:56px;border:none;border-radius:50%;font-size:18px;font-weight:bold;color:#fff;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+#btnA{background:#e94560}#btnB{background:#0f3460}
+.ab:active{opacity:.7}
+#mute{position:fixed;top:6px;right:80px;z-index:9;background:rgba(0,0,0,.5);border:none;color:#fff;font-size:20px;width:36px;height:36px;border-radius:50%;-webkit-tap-highlight-color:transparent}
+</style></head><body>
+<button id="mute" onclick="toggleMute()">🔊</button>
+<div id="wrap"><canvas id="c"></canvas><div id="ui">
+<div id="dpad">
+<div class="dp empty"></div><button class="dp" data-k="ArrowUp">⬆</button><div class="dp empty"></div>
+<button class="dp" data-k="ArrowLeft">⬅</button><div class="dp empty"></div><button class="dp" data-k="ArrowRight">➡</button>
+<div class="dp empty"></div><button class="dp" data-k="ArrowDown">⬇</button><div class="dp empty"></div>
+</div>
+<div id="btns"><button class="ab" id="btnA">A</button><button class="ab" id="btnB">B</button></div>
+</div></div>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');
+let W=390,H=500;
+function resize(){const r=C.getBoundingClientRect();C.width=r.width*devicePixelRatio;C.height=r.height*devicePixelRatio;W=r.width;H=r.height;X.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0)}
+resize();window.addEventListener('resize',resize);
+
+// Audio
+let actx,muted=false;
+function unlockAudio(){if(!actx)actx=new(window.AudioContext||window.webkitAudioContext)()}
+function toggleMute(){muted=!muted;document.getElementById('mute').textContent=muted?'🔇':'🔊'}
+function sfx(f,d,t,v){if(muted||!actx)return;let o=actx.createOscillator(),g=actx.createGain();o.type=t||'square';o.frequency.value=f;g.gain.value=v||.12;g.gain.linearRampToValueAtTime(0,actx.currentTime+d);o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+d)}
+function sfxStep(){sfx(220,.06,'square',.08)}
+function sfxHit(){sfx(180,.15,'sawtooth',.15);setTimeout(()=>sfx(120,.1,'sawtooth',.1),80)}
+function sfxCatch(){[0,100,200,300].forEach((t,i)=>setTimeout(()=>sfx(400+i*100,.15,'square',.1),t))}
+function sfxHeal(){sfx(523,.1,'sine',.1);setTimeout(()=>sfx(659,.1,'sine',.1),100);setTimeout(()=>sfx(784,.15,'sine',.1),200)}
+function sfxEncounter(){[0,80,160].forEach((t,i)=>setTimeout(()=>sfx(300+i*80,.12,'square',.1),t))}
+
+// Input
+let keys={},aPressed=false,bPressed=false;
+document.addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' '||e.key==='Enter')aPressed=true;if(e.key==='Escape')bPressed=true;unlockAudio()});
+document.addEventListener('keyup',e=>{keys[e.key]=false});
+document.querySelectorAll('.dp').forEach(b=>{
+const k=b.dataset.k;if(!k)return;
+b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;unlockAudio()});
+b.addEventListener('pointerup',()=>keys[k]=false);
+b.addEventListener('pointerleave',()=>keys[k]=false);
+});
+document.getElementById('btnA').addEventListener('pointerdown',e=>{e.preventDefault();aPressed=true;unlockAudio()});
+document.getElementById('btnB').addEventListener('pointerdown',e=>{e.preventDefault();bPressed=true;unlockAudio()});
+
+// Game State
+const STATES={STARTER:0,OVERWORLD:1,BATTLE:2,PARTY:3,WIN:4};
+let state=STATES.STARTER,starterIdx=-1,party=[],crown=false,frame=0;
+let mapX=0,mapY=0,px=5,py=7,moveTimer=0;
+const MAP_W=16,MAP_H=16;
+// 0=grass,1=tree,2=water,3=tallgrass,4=healpad,5=professor
+const worldMap=[
+[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+[1,0,0,0,0,3,3,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,3,3,3,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,3,0,0,2,2,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,2,2,0,0,0,0,1],
+[1,0,4,0,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,3,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,3,3,1],
+[1,0,0,5,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,3,0,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,3,3,0,0,0,0,0,0,0,0,1],
+[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]];
+const TILE=48;
+
+// Critter types
+const TYPES=[
+{name:'Sparky',emoji:'⚡',color:'#FFD700',hp:45,atk:12,def:6,spAtk:'Thunder Bolt',spDmg:18},
+{name:'Sproutle',emoji:'🌿',color:'#4CAF50',hp:50,atk:10,def:8,spAtk:'Vine Whip',spDmg:15},
+{name:'Bubblix',emoji:'💧',color:'#42A5F5',hp:48,atk:11,def:7,spAtk:'Aqua Jet',spDmg:16}];
+const WILD=[
+{name:'Flarepup',emoji:'🔥',color:'#FF5722',hp:30,atk:8,def:4,spAtk:'Ember',spDmg:12},
+{name:'Leafkin',emoji:'🍃',color:'#66BB6A',hp:28,atk:7,def:5,spAtk:'Leaf Cut',spDmg:10},
+{name:'Droppie',emoji:'💦',color:'#29B6F6',hp:32,atk:9,def:5,spAtk:'Bubble',spDmg:13}];
+
+function makeCritter(t,lvl){return{...t,lvl:lvl||5,maxHp:t.hp,hp:t.hp,xp:0}}
+
+// Battle state
+let battle=null,ballAnim=0,ballPhase=0,ballShakes=0,caughtCritter=null;
+let battleMsg='',msgTimer=0,playerTurn=true,animLunge=0,animHit=0;
+
+function startBattle(wild){
+battle={enemy:makeCritter(wild,Math.floor(Math.random()*3)+3),ballThrowing:false};
+battleMsg='Wild '+wild.name+' appeared!';msgTimer=90;playerTurn=true;state=STATES.BATTLE;
+sfxEncounter();
+}
+
+function drawCritter(cx,cy,type,scale,flash,lunge){
+const s=scale||1;const ox=lunge?Math.sin(lunge*0.5)*8:0;
+X.save();X.translate(cx+ox,cy);X.scale(s,s);
+if(flash&&Math.floor(flash/3)%2){X.globalAlpha=0.4}
+// Body
+X.fillStyle=type.color;X.beginPath();X.ellipse(0,0,20,24,0,0,Math.PI*2);X.fill();
+// Eyes
+X.fillStyle='#fff';X.beginPath();X.ellipse(-7,-6,6,7,0,0,Math.PI*2);X.fill();
+X.beginPath();X.ellipse(7,-6,6,7,0,0,Math.PI*2);X.fill();
+X.fillStyle='#222';X.beginPath();X.arc(-6,-5,3,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(8,-5,3,0,Math.PI*2);X.fill();
+// Mouth
+X.strokeStyle='#222';X.lineWidth=1.5;X.beginPath();X.arc(0,4,5,0.1,Math.PI-0.1);X.stroke();
+// Ears/appendages based on type
+if(type.name==='Sparky'||type.name==='Flarepup'){
+X.fillStyle=type.color;X.beginPath();X.moveTo(-12,-20);X.lineTo(-8,-32);X.lineTo(-4,-20);X.fill();
+X.beginPath();X.moveTo(4,-20);X.lineTo(8,-32);X.lineTo(12,-20);X.fill();
+}else if(type.name==='Sproutle'||type.name==='Leafkin'){
+X.fillStyle='#2E7D32';X.beginPath();X.ellipse(0,-28,4,10,0,0,Math.PI*2);X.fill();
+X.fillStyle='#4CAF50';X.beginPath();X.ellipse(-3,-30,6,4,0.3,0,Math.PI*2);X.fill();
+}else{
+X.fillStyle=type.color;X.globalAlpha=0.6;X.beginPath();X.arc(0,-26,6,0,Math.PI*2);X.fill();X.globalAlpha=1;
+}
+// Aura particles
+X.fillStyle=type.color;X.globalAlpha=0.3+Math.sin(frame*0.1)*0.2;
+for(let i=0;i<3;i++){const a=frame*0.05+i*2.1;X.beginPath();X.arc(Math.cos(a)*22,Math.sin(a)*22,3,0,Math.PI*2);X.fill()}
+X.globalAlpha=1;
+X.restore();
+}
+
+function drawHPBar(x,y,hp,maxHp,w){
+const pct=hp/maxHp;
+X.fillStyle='#333';X.fillRect(x,y,w,8);
+X.fillStyle=pct>.5?'#4CAF50':pct>.2?'#FFC107':'#F44336';
+X.fillRect(x+1,y+1,(w-2)*pct,6);
+}
+
+function drawBall(x,y,phase){
+X.save();X.translate(x,y);
+if(phase>0){X.rotate(Math.sin(phase*0.8)*0.3)}
+X.beginPath();X.arc(0,0,12,0,Math.PI*2);X.fillStyle='#fff';X.fill();
+X.beginPath();X.arc(0,0,12,Math.PI,Math.PI*2);X.fillStyle='#e94560';X.fill();
+X.fillStyle='#333';X.fillRect(-12,-2,24,4);
+X.beginPath();X.arc(0,0,4,0,Math.PI*2);X.fillStyle='#fff';X.fill();
+X.strokeStyle='#333';X.lineWidth=1;X.beginPath();X.arc(0,0,4,0,Math.PI*2);X.stroke();
+X.restore();
+}
+
+function drawStarBurst(x,y,t){
+X.save();X.translate(x,y);
+for(let i=0;i<6;i++){const a=i*1.05+t*0.1;const r=15+t*2;
+X.fillStyle='#FFD700';X.globalAlpha=1-t/30;
+X.beginPath();X.arc(Math.cos(a)*r,Math.sin(a)*r,3,0,Math.PI*2);X.fill();}
+X.globalAlpha=1;X.restore();
+}
+
+// Overworld drawing
+function drawTile(tx,ty,screenX,screenY){
+const t=worldMap[ty]?worldMap[ty][tx]:1;
+if(t===1){X.fillStyle='#2E7D32';X.fillRect(screenX,screenY,TILE,TILE);X.fillStyle='#1B5E20';X.beginPath();X.arc(screenX+24,screenY+14,16,0,Math.PI*2);X.fill();X.fillStyle='#5D4037';X.fillRect(screenX+18,screenY+24,12,24)}
+else if(t===2){X.fillStyle='#29B6F6';X.fillRect(screenX,screenY,TILE,TILE);X.fillStyle='#4FC3F7';const wo=Math.sin(frame*0.05+tx)*4;X.fillRect(screenX+6,screenY+14+wo,36,6)}
+else if(t===3){X.fillStyle='#388E3C';X.fillRect(screenX,screenY,TILE,TILE);const sw=Math.sin(frame*0.08+tx+ty)*3;X.fillStyle='#2E7D32';for(let i=0;i<5;i++){X.fillRect(screenX+4+i*9,screenY+4+sw,4,40-sw)}}
+else if(t===4){X.fillStyle='#F8BBD0';X.fillRect(screenX,screenY,TILE,TILE);X.fillStyle='#E91E63';X.font='24px sans-serif';X.fillText('💖',screenX+10,screenY+32)}
+else if(t===5){X.fillStyle='#7E57C2';X.fillRect(screenX,screenY,TILE,TILE);X.font='24px sans-serif';X.fillText('🧑‍🔬',screenX+8,screenY+32)}
+else{X.fillStyle='#66BB6A';X.fillRect(screenX,screenY,TILE,TILE);if((tx+ty)%7===0){X.fillStyle='#FFF176';X.beginPath();X.arc(screenX+24,screenY+24,5,0,Math.PI*2);X.fill()}}
+}
+
+function drawOverworld(){
+const ox=Math.max(0,Math.min(px*TILE-W/2+TILE/2,MAP_W*TILE-W));
+const oy=Math.max(0,Math.min(py*TILE-H/2+TILE/2,MAP_H*TILE-H));
+for(let y=0;y<MAP_H;y++)for(let x=0;x<MAP_W;x++){drawTile(x,y,x*TILE-ox,y*TILE-oy)}
+// Player - cute kid trainer
+const pcx=W/2,pcy=H/2;
+const bobY=moveTimer>0?Math.sin(moveTimer*0.8)*2:0;
+// Body/shirt
+X.fillStyle='#42A5F5';X.beginPath();X.ellipse(pcx,pcy+2+bobY,10,14,0,0,Math.PI*2);X.fill();
+// Head
+X.fillStyle='#FFAB91';X.beginPath();X.arc(pcx,pcy-16+bobY,10,0,Math.PI*2);X.fill();
+// Hair
+X.fillStyle='#5D4037';X.beginPath();X.arc(pcx,pcy-20+bobY,10,Math.PI,Math.PI*2);X.fill();
+// Cap
+X.fillStyle='#D32F2F';X.fillRect(pcx-11,pcy-26+bobY,22,7);X.fillRect(pcx-14,pcy-20+bobY,28,4);
+// Eyes
+X.fillStyle='#333';X.beginPath();X.arc(pcx-4,pcy-16+bobY,2,0,Math.PI*2);X.fill();
+X.beginPath();X.arc(pcx+4,pcy-16+bobY,2,0,Math.PI*2);X.fill();
+// Smile
+X.strokeStyle='#333';X.lineWidth=1.5;X.beginPath();X.arc(pcx,pcy-12+bobY,4,0.1,Math.PI-0.1);X.stroke();
+// Legs
+X.fillStyle='#1565C0';X.fillRect(pcx-6,pcy+14+bobY,5,8);X.fillRect(pcx+1,pcy+14+bobY,5,8);
+// HUD
+X.fillStyle='rgba(0,0,0,0.6)';X.fillRect(0,0,W,28);
+X.fillStyle='#fff';X.font='bold 13px sans-serif';
+X.fillText('⭐'+party.length+'/3'+(crown?' 👑':''),52,18);
+if(party.length>0){X.fillText(party[0].emoji+party[0].name+' HP:'+party[0].hp+'/'+party[0].maxHp,100,18)}
+// Party button
+X.fillStyle='rgba(255,255,255,0.3)';X.fillRect(W-60,2,56,22);
+X.fillStyle='#fff';X.font='12px sans-serif';X.fillText('Party',W-55,17);
+// Tip banner
+X.fillStyle='rgba(0,0,0,0.5)';X.fillRect(0,H-24,W,24);
+X.fillStyle='#fff';X.font='12px sans-serif';X.textAlign='center';
+X.fillText('Walk in tall grass to find critters!',W/2,H-8);X.textAlign='left';
+}
+
+function movePlayer(dx,dy){
+if(moveTimer>0)return;
+const nx=px+dx,ny=py+dy;
+if(nx<0||nx>=MAP_W||ny<0||ny>=MAP_H)return;
+const t=worldMap[ny][nx];
+if(t===1||t===2)return;
+px=nx;py=ny;moveTimer=10;sfxStep();
+if(t===4){party.forEach(c=>c.hp=c.maxHp);sfxHeal();battleMsg='All healed! 💖';msgTimer=60}
+if(t===5&&party.length>=3&&!crown){crown=true;battleMsg='🏆 You got the Golden Crown!';msgTimer=120;sfxCatch()}
+if(t===3&&Math.random()<0.28){const w=WILD[Math.floor(Math.random()*WILD.length)];startBattle(w)}
+}
+
+// Battle screen
+function drawBattle(){
+// Background
+X.fillStyle='#E8F5E9';X.fillRect(0,0,W,H);
+X.fillStyle='#C8E6C9';X.fillRect(0,H*0.55,W,H*0.45);
+if(!battle)return;
+const pc=party[0];if(!pc){state=STATES.OVERWORLD;return}
+const ec=battle.enemy;
+// Enemy
+X.fillStyle='rgba(0,0,0,0.12)';X.beginPath();X.ellipse(W*0.7,H*0.25+34,24,7,0,0,Math.PI*2);X.fill();
+drawCritter(W*0.7,H*0.25,ec,1.3,animHit>0?animHit:0,0);
+X.fillStyle='rgba(0,0,0,0.5)';X.fillRect(W*0.5,46,W*0.45,30);
+X.fillStyle='#fff';X.font='bold 11px sans-serif';
+X.fillText(ec.name+' Lv'+ec.lvl,W*0.52+4,55);
+drawHPBar(W*0.52,59,ec.hp,ec.maxHp,W*0.4);
+// Player critter
+X.fillStyle='rgba(0,0,0,0.12)';X.beginPath();X.ellipse(W*0.25,H*0.6+32,28,8,0,0,Math.PI*2);X.fill();
+drawCritter(W*0.25,H*0.6,pc,1.5,animLunge>0?0:0,animLunge);
+X.fillStyle='rgba(0,0,0,0.5)';X.fillRect(5,H*0.48,W*0.42,36);
+X.fillStyle='#fff';X.font='bold 11px sans-serif';
+X.fillText(pc.name+' Lv'+pc.lvl,10,H*0.48+12);
+drawHPBar(10,H*0.48+18,pc.hp,pc.maxHp,W*0.38);
+X.fillStyle='#FFD700';X.font='10px sans-serif';
+X.fillText('⭐XP:'+pc.xp,10,H*0.48+34);
+// Ball animation
+if(ballPhase>0){
+const bx=W*0.5,by=H*0.35;
+drawBall(bx,by,ballPhase);
+if(ballPhase>60){drawStarBurst(bx,by,ballPhase-60)}
+}
+// Message banner (always visible above buttons)
+X.fillStyle='rgba(0,0,0,0.75)';X.beginPath();X.roundRect(8,H-210,W-16,28,10);X.fill();
+X.fillStyle='#fff';X.font='bold 14px sans-serif';X.textAlign='center';
+X.fillText(msgTimer>0?battleMsg:'What will you do?',W/2,H-192);X.textAlign='left';
+// Buttons
+if(playerTurn&&msgTimer<=0){
+const bw=W*0.45,bh=32,bx1=W*0.03,bx2=W*0.52,by1=H-175,by2=H-138,by3=H-101;
+const btns=[{t:'⚔️ Attack',x:bx1,y:by1,c:'#e94560'},{t:'✨'+TYPES[starterIdx].spAtk,x:bx2,y:by1,c:'#9C27B0'},
+{t:'🔴 Catch!',x:bx1,y:by2,c:'#F44336'},{t:'🍎 Berry',x:bx2,y:by2,c:'#4CAF50'},{t:'🏃 Run (B)',x:bx1,y:by3,c:'#607D8B'}];
+btns.forEach(b=>{X.fillStyle=b.c;X.beginPath();X.roundRect(b.x,b.y,bw,bh,8);X.fill();
+X.fillStyle='#fff';X.font='bold 13px sans-serif';X.textAlign='center';X.fillText(b.t,b.x+bw/2,b.y+21);X.textAlign='left'});
+battle.btns=btns;
+}else{battle.btns=null}
+}
+
+function doAttack(dmg,msg){
+if(!playerTurn)return;playerTurn=false;
+animLunge=15;sfxHit();
+setTimeout(()=>{
+battle.enemy.hp=Math.max(0,battle.enemy.hp-dmg);
+animHit=15;battleMsg=msg+' -'+dmg+'HP!';msgTimer=70;
+if(battle.enemy.hp<=0){
+battleMsg=battle.enemy.name+' fainted! +'+battle.enemy.lvl*5+'XP';msgTimer=90;
+party[0].xp+=battle.enemy.lvl*5;
+if(party[0].xp>=party[0].lvl*20){party[0].lvl++;party[0].maxHp+=5;party[0].hp=party[0].maxHp;battleMsg+=' ⬆Level Up!'}
+setTimeout(()=>{state=STATES.OVERWORLD;battle=null},1200);
+}else{setTimeout(()=>{enemyTurn()},1000)}
+},300);
+}
+
+function enemyTurn(){
+const ec=battle.enemy,pc=party[0];
+const dmg=Math.max(1,ec.atk-Math.floor(pc.def/2)+Math.floor(Math.random()*3));
+pc.hp=Math.max(0,pc.hp-dmg);animHit=15;sfxHit();
+battleMsg=ec.name+' attacks! -'+dmg+'HP';msgTimer=70;
+if(pc.hp<=0){battleMsg=pc.name+' fainted! 😢';msgTimer=90;
+setTimeout(()=>{if(party.length>1){party.unshift(party.splice(1,1)[0]);battleMsg='Go '+party[0].name+'!';msgTimer=60}else{state=STATES.OVERWORLD;battle=null;px=5;py=7}},1500)}
+else{setTimeout(()=>{playerTurn=true},900)}
+}
+
+function tryCatch(){
+if(!playerTurn)return;playerTurn=false;
+ballPhase=1;ballAnim=0;
+const catchRate=battle.enemy.hp<battle.enemy.maxHp*0.5?0.6:0.3;
+const success=Math.random()<catchRate;
+sfxCatch();
+setTimeout(()=>{
+if(success){
+battleMsg='Got '+battle.enemy.name+'! 🎉';msgTimer=90;
+const nc=makeCritter(battle.enemy,battle.enemy.lvl);
+if(party.length<6)party.push(nc);
+setTimeout(()=>{state=STATES.OVERWORLD;battle=null;ballPhase=0},1500);
+}else{
+ballPhase=0;battleMsg='Oh no! It broke free!';msgTimer=60;
+setTimeout(()=>{enemyTurn()},800);
+}
+},1200);
+}
+
+function useBerry(){
+if(!playerTurn)return;playerTurn=false;
+const heal=15;party[0].hp=Math.min(party[0].maxHp,party[0].hp+heal);
+sfxHeal();battleMsg='Yum! +'+heal+'HP 🍎';msgTimer=60;
+setTimeout(()=>{enemyTurn()},800);
+}
+
+function doRun(){
+if(!playerTurn)return;
+battleMsg='Got away safely! 🏃';msgTimer=50;
+setTimeout(()=>{state=STATES.OVERWORLD;battle=null},700);
+}
+
+// Starter screen
+let starterAnim=[0,0,0];
+function drawStarterScreen(){
+X.fillStyle='#E3F2FD';X.fillRect(0,0,W,H);
+X.fillStyle='#1565C0';X.font='bold 22px sans-serif';X.textAlign='center';
+X.fillText('Choose Your Critter!',W/2,40);X.textAlign='left';
+const cw=W*0.28,ch=H*0.35,gap=(W-cw*3)/4;
+for(let i=0;i<3;i++){
+const bx=gap+i*(cw+gap),by=H*0.2;
+X.fillStyle='#fff';X.strokeStyle='#1565C0';X.lineWidth=3;
+X.beginPath();X.roundRect(bx,by,cw,ch,12);X.fill();X.stroke();
+starterAnim[i]+=0.05;
+drawCritter(bx+cw/2,by+ch*0.45,TYPES[i],0.9,0,Math.sin(starterAnim[i])*3);
+X.fillStyle='#333';X.font='bold 14px sans-serif';X.textAlign='center';
+X.fillText(TYPES[i].emoji+' '+TYPES[i].name,bx+cw/2,by+ch-10);X.textAlign='left';
+}
+X.fillStyle='#666';X.font='14px sans-serif';X.textAlign='center';
+X.fillText('Tap a critter to choose!',W/2,H*0.7);X.textAlign='left';
+// starterScreen reference removed (was undefined)
+}
+
+// Party screen
+function drawPartyScreen(){
+X.fillStyle='#FFF3E0';X.fillRect(0,0,W,H);
+X.fillStyle='#E65100';X.font='bold 20px sans-serif';X.textAlign='center';
+X.fillText('Your Party',W/2,30);X.textAlign='left';
+party.forEach((c,i)=>{
+const y=50+i*60;
+X.fillStyle='#fff';X.strokeStyle='#FF9800';X.lineWidth=2;
+X.beginPath();X.roundRect(10,y,W-20,50,8);X.fill();X.stroke();
+drawCritter(45,y+25,c,0.6,0,0);
+X.fillStyle='#333';X.font='bold 13px sans-serif';
+X.fillText(c.emoji+' '+c.name+' Lv'+c.lvl,80,y+20);
+drawHPBar(80,y+28,c.hp,c.maxHp,120);
+});
+X.fillStyle='#666';X.font='13px sans-serif';X.textAlign='center';
+X.fillText('Tap anywhere to go back',W/2,H-20);X.textAlign='left';
+}
+
+// Win screen
+function drawWinScreen(){
+X.fillStyle='#FFF8E1';X.fillRect(0,0,W,H);
+X.font='60px sans-serif';X.textAlign='center';
+X.fillText('👑',W/2,H*0.3);
+X.fillStyle='#F57F17';X.font='bold 24px sans-serif';
+X.fillText('Golden Crown!',W/2,H*0.45);
+X.fillStyle='#333';X.font='16px sans-serif';
+X.fillText('You caught 3 critters!',W/2,H*0.55);
+X.fillText('Keep exploring!',W/2,H*0.62);
+X.textAlign='left';
+}
+
+// Click handling
+C.addEventListener('pointerdown',e=>{
+const rect=C.getBoundingClientRect();
+const mx=e.clientX-rect.left,my=e.clientY-rect.top;
+unlockAudio();
+if(state===STATES.STARTER){
+const cw=W*0.28,ch=H*0.35,gap=(W-cw*3)/4;
+for(let i=0;i<3;i++){
+const bx=gap+i*(cw+gap),by=H*0.2;
+if(mx>=bx&&mx<=bx+cw&&my>=by&&my<=by+ch){
+starterIdx=i;party=[makeCritter(TYPES[i],5)];state=STATES.OVERWORLD;sfxCatch();return;
+}
+}
+}else if(state===STATES.BATTLE&&battle&&battle.btns&&playerTurn&&msgTimer<=0){
+const bw=W*0.45,bh=32;
+battle.btns.forEach((b,i)=>{
+if(mx>=b.x&&mx<=b.x+bw&&my>=b.y&&my<=b.y+bh){
+if(i===0)doAttack(TYPES[starterIdx].atk+Math.floor(Math.random()*4),'Tackle!');
+else if(i===1)doAttack(TYPES[starterIdx].spAtk,TYPES[starterIdx].spAtk+'!');
+else if(i===2)tryCatch();
+else if(i===3)useBerry();
+else if(i===4)doRun();
+}
+});
+}else if(state===STATES.PARTY){
+state=STATES.OVERWORLD;
+}else if(state===STATES.WIN){
+state=STATES.OVERWORLD;
+}
+});
+
+// Party button on overworld
+C.addEventListener('pointerdown',e=>{
+if(state!==STATES.OVERWORLD)return;
+const rect=C.getBoundingClientRect();
+const mx=e.clientX-rect.left,my=e.clientY-rect.top;
+if(mx>W-60&&my<28){state=STATES.PARTY}
+});
+
+// Save/Load
+function save(){try{localStorage.setItem('cq',JSON.stringify({starterIdx,party,crown,px,py}))}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem('cq'));if(d&&d.party&&d.party.length){starterIdx=d.starterIdx;party=d.party;crown=d.crown;px=d.px||5;py=d.py||7;state=STATES.OVERWORLD}}catch(e){}}
+load();
+
+// Main loop
+function update(){
+frame++;
+if(moveTimer>0)moveTimer--;
+if(msgTimer>0)msgTimer--;
+if(animLunge>0)animLunge--;
+if(animHit>0)animHit--;
+if(ballPhase>0&&ballPhase<80)ballPhase++;
+
+if(state===STATES.OVERWORLD){
+if(keys.ArrowUp||keys.w||keys.W){movePlayer(0,-1);keys.ArrowUp=keys.w=keys.W=false}
+if(keys.ArrowDown||keys.s||keys.S){movePlayer(0,1);keys.ArrowDown=keys.S=keys.s=false}
+if(keys.ArrowLeft||keys.a||keys.A){movePlayer(-1,0);keys.ArrowLeft=keys.a=keys.A=false}
+if(keys.ArrowRight||keys.d||keys.D){movePlayer(1,0);keys.ArrowRight=keys.d=keys.D=false}
+if(aPressed){state=STATES.PARTY;aPressed=false}
+}
+if(state===STATES.BATTLE&&bPressed){doRun();bPressed=false}
+
+// Draw
+X.clearRect(0,0,W,H);
+if(state===STATES.STARTER)drawStarterScreen();
+else if(state===STATES.OVERWORLD){drawOverworld();if(msgTimer>0){X.fillStyle='rgba(0,0,0,0.7)';X.fillRect(0,H-40,W,30);X.fillStyle='#fff';X.font='bold 14px sans-serif';X.textAlign='center';X.fillText(battleMsg,W/2,H-20);X.textAlign='left'}}
+else if(state===STATES.BATTLE)drawBattle();
+else if(state===STATES.PARTY)drawPartyScreen();
+else if(state===STATES.WIN)drawWinScreen();
+
+if(frame%60===0)save();
+requestAnimationFrame(update);
+}
+update();
+</script></body></html>
