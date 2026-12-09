@@ -1,7 +1,9 @@
 import base64
 import json
 import re
+import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -64,6 +66,32 @@ def encode_image(path: Path) -> str:
     return f"data:image/png;base64,{b64}"
 
 
+def check_js_syntax(html: str) -> tuple[bool, str]:
+    m = re.search(r"<script[^>]*>(.*)</script>", html, re.DOTALL | re.IGNORECASE)
+    if not m:
+        return False, "Missing <script>...</script> block in index.html"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=".js", delete=False, mode="w", encoding="utf-8"
+        ) as f:
+            f.write(m.group(1))
+            tmp_path = f.name
+        res = subprocess.run(
+            ["node", "--check", tmp_path],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()
+            return False, err or f"node --check exited {res.returncode}"
+        return True, "ok"
+    finally:
+        if tmp_path:
+            Path(tmp_path).unlink(missing_ok=True)
+
+
 def main():
     round_num = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     critique = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -106,10 +134,10 @@ def main():
     text_prompt += "Apply the fixes/improvements cleanly and update NOTES.md."
 
     user_parts = [{"type": "text", "text": text_prompt}]
-    if shot_name:
-        p = GAME_DIR / "screenshots" / shot_name
-        if p.exists():
-            user_parts.append({"type": "image_url", "image_url": {"url": encode_image(p)}})
+    effective_shot = shot_name or "contact_sheet.png"
+    p = GAME_DIR / "screenshots" / effective_shot
+    if p.exists():
+        user_parts.append({"type": "image_url", "image_url": {"url": encode_image(p)}})
 
     print(f"[Round {round_num}] Calling Qwen4-35B-A3B (openclaw-nyx)...")
     reply = call_nyx(
@@ -140,10 +168,20 @@ def main():
         (GAME_DIR / f"raw_round_{round_num}.txt").write_text(reply, encoding="utf-8")
         raise RuntimeError(f"Round {round_num}: Could not apply edits or extract <INDEX_HTML>. Saved raw_round_{round_num}.txt")
 
+    ok, err = check_js_syntax(updated_html)
+    if not ok:
+        (GAME_DIR / f"raw_round_{round_num}.txt").write_text(reply, encoding="utf-8")
+        raise RuntimeError(
+            f"Round {round_num}: JS syntax check failed; keeping previous index.html. Error:\n{err}"
+        )
+
+    if current_html:
+        (GAME_DIR / "index.html.bak").write_text(current_html, encoding="utf-8")
+
     index_path.write_text(updated_html, encoding="utf-8")
     if new_notes:
         (GAME_DIR / "NOTES.md").write_text(new_notes, encoding="utf-8")
-    print(f"[Round {round_num}] Saved index.html ({len(updated_html)} chars) and NOTES.md.")
+    print(f"[Round {round_num}] Saved index.html ({len(updated_html)} chars) and NOTES.md (JS syntax OK).")
 
 
 if __name__ == "__main__":
